@@ -193,62 +193,31 @@ defmodule AshLua.Eval do
 
   defp do_run(script, eval_opts) do
     {source, build_opts} = Keyword.pop(eval_opts, :source, "<eval>")
-    {values, lua} = build_opts |> AshLua.Runtime.build() |> eval!(script, source)
-    {result, error} = convert_return(values)
 
-    {:ok, %{result: result, error: error, print_output: AshLua.Runtime.print_output(lua)}}
-  rescue
-    e in [Lua.CompilerException, Lua.RuntimeException] ->
-      {:ok,
-       %{
-         result: nil,
-         error:
-           extract_structured_error(e) ||
-             format_lua_error(e, script, Keyword.get(eval_opts, :source)),
-         print_output: []
-       }}
-  end
+    case build_opts |> AshLua.Runtime.build() |> Lua.eval(script, source: source) do
+      {:ok, values, lua} ->
+        {result, error} = convert_return(values)
+        {:ok, %{result: result, error: error, print_output: AshLua.Runtime.print_output(lua)}}
 
-  # `Lua.eval!/3`, but the VM exception keeps its `:state`, which lua 1.1 removes. A table the
-  # script raised is a reference into that state.
-  defp eval!(lua, script, source) do
-    with {:ok, ast} <- Lua.Parser.parse_structured(script),
-         {:ok, main} <- Lua.Compiler.compile(ast, source: source) do
-      {:ok, values, state} = Lua.VM.execute(main, lua.state)
-      {Lua.VM.Value.decode_list(values, state), %{lua | state: state}}
-    else
-      # The script does not compile: `Lua.eval!/2` raises the reason.
-      {:error, _reason} -> Lua.eval!(lua, script)
-    end
-  rescue
-    e in [Lua.CompilerException, Lua.RuntimeException] ->
-      reraise e, __STACKTRACE__
-
-    e ->
-      reraise %{Lua.RuntimeException.exception(e) | original: e}, __STACKTRACE__
-  end
-
-  # The raised Lua value and the VM state at the point of failure both live on
-  # the wrapped VM exception (`:original`); the outer `Lua.RuntimeException`
-  # never carries state itself.
-  defp extract_structured_error(%Lua.RuntimeException{original: original}) do
-    case {raised_value(original), vm_state(original)} do
-      {nil, _state} -> nil
-      {_value, nil} -> nil
-      {value, lua_state} -> value |> safe_decode(lua_state) |> normalize_error_table()
+      {:error, e, lua} ->
+        {:ok,
+         %{
+           result: nil,
+           error:
+             extract_structured_error(e, lua) ||
+               format_lua_error(e, script, Keyword.get(eval_opts, :source)),
+           print_output: []
+         }}
     end
   end
 
-  defp extract_structured_error(_), do: nil
+  defp extract_structured_error(%Lua.RuntimeException{value: value}, lua) when not is_nil(value),
+    do: value |> safe_decode(lua) |> normalize_error_table()
 
-  defp raised_value(error) when is_struct(error), do: Map.get(error, :value)
-  defp raised_value(_), do: nil
+  defp extract_structured_error(_, _), do: nil
 
-  defp vm_state(error) when is_struct(error), do: Map.get(error, :state)
-  defp vm_state(_), do: nil
-
-  defp safe_decode(value, state) do
-    Lua.decode!(%Lua{state: state}, value)
+  defp safe_decode(value, lua) do
+    Lua.decode!(lua, value)
   rescue
     _ -> nil
   end

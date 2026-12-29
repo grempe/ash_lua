@@ -117,7 +117,7 @@ defmodule AshLua.MixProject do
   defp deps do
     [
       {:ash, ash_version("~> 3.39")},
-      {:lua, "~> 1.0"},
+      {:lua, github: "deviceio/lua", ref: "f039ca4a13d8e11ca2ad0fcd9a10d82c84617e61"},
       {:jason, "~> 1.2"},
       {:igniter, "~> 0.6", optional: true},
       {:spark, ">= 2.2.10"},
